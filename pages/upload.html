@@ -130,7 +130,7 @@
       <p style="font-size:.9rem;color:var(--gray-600);font-weight:500">Chuẩn bị tệp, hoàn thiện thông tin và gửi hồ sơ vào hệ thống.</p>
     </div>
 
-    <div style="max-width:680px">
+    <div style="max-width:1200px">
       <div class="card" id="upload-form-card">
 
         <!-- Drop zone -->
@@ -530,11 +530,18 @@
           <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
         </div>
         <div style="flex:1">
-          <div style="font-weight:600;font-size:.9rem">${file.name}</div>
+          <div style="font-weight:600;font-size:.9rem">${esc(file.name)}</div>
           <div style="font-size:.78rem;color:var(--gray-600);font-family:'IBM Plex Mono',monospace">${fmtSize(file.size)}</div>
         </div>
         <button class="btn btn-ghost btn-sm" onclick="removeFile(${idx})">✕ Xoá</button>
       `;
+      const viewButton = document.createElement('button');
+      viewButton.type = 'button';
+      viewButton.className = 'btn btn-ghost btn-sm';
+      viewButton.textContent = 'Xem trước';
+      viewButton.onclick = () => previewLocalUpload(file);
+      preview.insertBefore(viewButton, preview.lastElementChild);
+      preview.style.flexWrap = 'wrap';
       container.appendChild(preview);
     });
   }

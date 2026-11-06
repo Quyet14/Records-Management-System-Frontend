@@ -154,6 +154,7 @@
             </div>
           </div>
           <div class="queue-card-actions">
+            <button class="btn btn-ghost btn-sm" data-action="detail" data-idx="${i}">Chi tiết</button>
             <button class="btn btn-reject btn-sm"  data-action="reject"  data-idx="${i}">Từ chối</button>
             <button class="btn btn-approve btn-sm" data-action="approve" data-idx="${i}">✓ Duyệt</button>
           </div>
@@ -168,6 +169,7 @@
         if (!d) return;
         if (actionBtn) {
           e.stopPropagation();
+          if (actionBtn.dataset.action === 'detail') openQueueDocumentDetail(d);
           if (actionBtn.dataset.action === 'approve') openApprove(d.id, d.title || d.originalFilename);
           if (actionBtn.dataset.action === 'reject')  openReject(d.id, d.title || d.originalFilename);
           return;

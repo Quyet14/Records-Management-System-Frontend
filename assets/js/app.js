@@ -614,7 +614,7 @@ async function previewFile(docId, filename, options = {}) {
     overlay.id = 'modal-pdf-preview';
     overlay.className = 'modal-overlay';
     overlay.innerHTML = `
-      <div class="modal" style="max-width:860px;width:95vw;padding:0;overflow:hidden">
+      <div class="modal" style="max-width:1600px;width:98vw;height:94vh;max-height:94vh;padding:0;overflow:hidden;display:flex;flex-direction:column">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--gray-200);background:var(--white)">
           <span id="pdf-preview-title" style="font-family:var(--font-ui) !important;font-weight:600;font-size:1rem;color:var(--navy)">Xem tài liệu</span>
           <div style="display:flex;gap:8px;align-items:center">
@@ -624,7 +624,7 @@ async function previewFile(docId, filename, options = {}) {
             </button>
           </div>
         </div>
-        <div id="pdf-preview-body" style="height:75vh;display:flex;align-items:center;justify-content:center;background:#2b2b2b">
+        <div id="pdf-preview-body" style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center;background:#2b2b2b">
           <div style="color:#fff;font-size:.9rem">Đang tải…</div>
         </div>
       </div>`;
@@ -2306,3 +2306,140 @@ window.PendingQueue = (() => {
   return { normalize, load, count: async () => (await load(1, 1)).total, sync, renderPager };
 })();
 // End pending queue helpers.
+
+// Document dossier UI.
+function previewLocalUpload(file) {
+  document.getElementById('modal-local-upload')?._close?.();
+  const overlay = document.createElement('div');
+  overlay.id = 'modal-local-upload';
+  overlay.className = 'modal-overlay open';
+  overlay.style.zIndex = '1100';
+  overlay.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="Xem trước file" style="width:98vw;max-width:1600px;height:94vh;max-height:94vh;display:flex;flex-direction:column;padding:16px"><div class="dossier-toolbar" style="margin:0 0 12px"><strong style="flex:1;overflow-wrap:anywhere" data-title></strong><button class="btn btn-ghost" data-close>Đóng</button></div><div data-body style="flex:1;min-height:0;display:flex;align-items:center;justify-content:center"></div></div>';
+  overlay.querySelector('[data-title]').textContent = file.name;
+  const body = overlay.querySelector('[data-body]');
+  let url;
+  if (/\.pdf$/i.test(file.name) || file.type === 'application/pdf') {
+    url = URL.createObjectURL(file);
+    const frame = document.createElement('iframe');
+    frame.title = 'Xem trước ' + file.name;
+    frame.src = url;
+    frame.style.cssText = 'width:100%;height:100%;border:0';
+    body.appendChild(frame);
+  } else if (/\.(png|jpe?g|gif|webp)$/i.test(file.name)) {
+    url = URL.createObjectURL(file);
+    const image = document.createElement('img');
+    image.alt = file.name; image.src = url;
+    image.style.cssText = 'max-width:100%;max-height:100%;object-fit:contain';
+    body.appendChild(image);
+  } else {
+    body.textContent = 'Định dạng này chưa hỗ trợ xem trước. Bạn vẫn có thể tải file lên.';
+  }
+  const close = () => { if (url) URL.revokeObjectURL(url); overlay.remove(); document.removeEventListener('keydown', keydown); };
+  const keydown = event => { if (event.key === 'Escape') close(); };
+  overlay._close = close;
+  overlay.querySelector('[data-close]').onclick = close;
+  overlay.onclick = event => { if (event.target === overlay) close(); };
+  document.addEventListener('keydown', keydown);
+  document.body.appendChild(overlay);
+  overlay.querySelector('[data-close]').focus();
+}
+
+async function openQueueDocumentDetail(doc) {
+  let overlay = document.getElementById('modal-queue-detail');
+  if (!overlay) {
+    overlay = document.createElement('div');
+    overlay.id = 'modal-queue-detail';
+    overlay.className = 'modal-overlay';
+    overlay.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="Chi tiết hồ sơ"><button class="modal-close" aria-label="Đóng">×</button><div data-queue-detail></div></div>';
+    overlay.querySelector('.modal-close').onclick = () => overlay.classList.remove('open');
+    overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
+    document.body.appendChild(overlay);
+  }
+  const body = overlay.querySelector('[data-queue-detail]');
+  const request = Symbol();
+  overlay._detailRequest = request;
+  body.textContent = 'Đang tải chi tiết…';
+  overlay.classList.add('open');
+  try {
+    const detail = await loadDocumentDetail(doc);
+    if (overlay._detailRequest !== request) return;
+    body.innerHTML = `<h2>Chi tiết hồ sơ</h2><h3>${esc(detail.title || detail.originalFilename)}</h3>
+      <p>Người tải: ${esc(detail.uploader?.fullName || detail.uploader?.email || '—')} · Khoa: ${esc(detail.department?.name || '—')}</p>
+      ${documentMetadataHtml(detail)}<div class="dossier-toolbar"><button class="btn btn-primary" data-preview>Xem file</button><button class="btn btn-ghost" data-close>Đóng</button></div>`;
+    body.querySelector('[data-preview]').onclick = () => previewFile(detail.id, detail.originalFilename || detail.title, { doc: detail });
+    body.querySelector('[data-close]').onclick = () => overlay.classList.remove('open');
+    if (detail.dossierRootId) mountDocumentDossier(detail, body);
+  } catch (error) {
+    if (overlay._detailRequest === request) body.textContent = error.message;
+  }
+}
+
+async function mountDocumentDossier(doc, target = document.getElementById('modal-detail-content')) {
+  if (!target) return;
+  target.querySelector('[data-dossier-panel]')?.remove();
+  const panel = document.createElement('section');
+  panel.className = 'dossier-panel';
+  panel.dataset.dossierPanel = 'true';
+  panel.innerHTML = '<h3>File cùng bộ hồ sơ</h3><div data-list aria-live="polite">Đang tải…</div><div data-pagination class="dossier-toolbar"></div><div data-upload></div>';
+  target.appendChild(panel);
+  const list = panel.querySelector('[data-list]');
+  const pager = panel.querySelector('[data-pagination]');
+  let page = 1, rootId = doc.dossierRootId || doc.id, root;
+  async function load(nextPage = page) {
+    list.textContent = 'Đang tải…';
+    pager.replaceChildren();
+    const result = await api.get(`/documents/${encodeURIComponent(doc.id)}/dossier?page=${nextPage}&limit=20`);
+    if (!panel.isConnected) return;
+    page = result.page;
+    rootId = result.dossierRootId;
+    const docs = result.data;
+    list.innerHTML = docs.map(item => `<div class="dossier-row"><span>${esc(item.title || item.originalFilename)}${item.id === rootId ? ' (Hồ sơ gốc)' : ''}</span><span>${esc(({ pending:'Chờ duyệt', stored:'Đã lưu', approved:'Đã duyệt', rejected:'Từ chối', destroyed:'Đã hủy' })[item.status] || item.status)}</span><button class="btn btn-ghost btn-sm" data-file="${esc(item.id)}">Xem file</button></div>`).join('') || 'Chưa có file.';
+    list.querySelectorAll('[data-file]').forEach(button => {
+      const file = docs.find(item => item.id === button.dataset.file);
+      if (file.status === 'destroyed') button.disabled = true;
+      button.onclick = () => previewFile(file.id, file.originalFilename || file.title, { doc: file });
+    });
+    pager.innerHTML = `<button class="btn btn-ghost btn-sm" data-prev>Trước</button><span>Trang ${page} · ${result.total} file</span><button class="btn btn-ghost btn-sm" data-next>Sau</button>`;
+    const prev = pager.querySelector('[data-prev]'), next = pager.querySelector('[data-next]');
+    prev.disabled = page <= 1; next.disabled = page * result.limit >= result.total;
+    prev.onclick = () => load(page - 1).catch(error => { list.textContent = error.message; });
+    next.onclick = () => load(page + 1).catch(error => { list.textContent = error.message; });
+  }
+  try {
+    await load(1);
+    if (!panel.isConnected) return;
+    root = rootId === doc.id ? doc : await loadDocumentDetail({ id: rootId });
+    const user = Auth.getUser();
+    const departmentId = user?.departmentId || user?.department?.id;
+    const canReview = departmentId && root.department?.id === departmentId
+      && (user.role === 'department_head' || Auth.permissions().includes('approve_documents'))
+      && canAccessDocumentSecurity(root);
+    const canAdd = user && ['stored', 'approved'].includes(root.status) && !root.destructionRequestId && !root.destructionStartedAt
+      && (user.role === 'admin' || isUploadedByCurrentUser(root, user) || canReview);
+    if (!canAdd || !panel.isConnected) return;
+    const upload = panel.querySelector('[data-upload]');
+    upload.innerHTML = '<form class="dossier-toolbar"><label>Bổ sung file liên quan <input type="file" multiple required aria-label="Chọn file bổ sung" /></label><button class="btn btn-primary" type="submit">Bổ sung file</button></form><p data-result role="status"></p>';
+    const form = upload.querySelector('form'), input = form.querySelector('input'), button = form.querySelector('button'), status = upload.querySelector('[data-result]');
+    form.onsubmit = async event => {
+      event.preventDefault();
+      const files = [...input.files];
+      if (!files.length || button.disabled) return;
+      button.disabled = true; input.disabled = true;
+      let saved = 0;
+      const failed = [];
+      try {
+        for (const file of files) {
+          status.textContent = `Đang tải ${saved + failed.length + 1}/${files.length}: ${file.name}`;
+          const data = new FormData();
+          data.append('file', file); data.append('title', file.name.replace(/\.[^/.]+$/, '')); data.append('dossierRootId', rootId);
+          try { await api.upload('/documents/upload', data); saved++; }
+          catch (error) { failed.push(`${file.name}: ${error.message}`); }
+        }
+        form.reset();
+        status.textContent = `Đã bổ sung ${saved}/${files.length} file. ${failed.join('; ')}`;
+        await load(1);
+      } catch (error) { status.textContent += ` ${error.message}`; }
+      finally { button.disabled = false; input.disabled = false; }
+    };
+  } catch (error) { list.textContent = `Không tải được bộ hồ sơ: ${error.message}`; }
+}
