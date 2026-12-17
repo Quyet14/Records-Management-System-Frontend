@@ -607,6 +607,7 @@ async function previewFile(docId, filename, options = {}) {
   const doc = options.doc || {};
   const previewName = documentFileNameForType(doc, filename);
   const downloadName = previewName || filename || doc.title || 'document';
+  const isArchivePreview = isArchiveDocumentFile(previewName) || isArchiveMimeType(documentMimeType(doc));
   // Create or reuse preview modal
   let overlay = document.getElementById('modal-pdf-preview');
   if (!overlay) {
@@ -653,37 +654,28 @@ async function previewFile(docId, filename, options = {}) {
   document.getElementById('pdf-preview-title').textContent = filename || doc.title || previewName || 'Xem tài liệu';
   document.getElementById('pdf-preview-body').innerHTML = '<div style="color:#fff;font-size:.9rem">Đang tải…</div>';
   const downloadBtn = document.getElementById('pdf-download-btn');
+  overlay.querySelector('.modal').classList.toggle('archive-preview-modal', isArchivePreview && canDownload);
+  overlay.style.padding = isArchivePreview && canDownload ? '0' : '';
   downloadBtn.style.display = canDownload ? 'inline-flex' : 'none';
   downloadBtn.onclick = null;
   overlay.classList.add('open');
 
-  if (isArchiveDocumentFile(previewName) || isArchiveMimeType(documentMimeType(doc))) {
+  if (isArchivePreview) {
     const body = document.getElementById('pdf-preview-body');
     if (canDownload) {
       downloadBtn.onclick = async () => {
         const oldHtml = downloadBtn.innerHTML;
         downloadBtn.disabled = true;
         downloadBtn.innerHTML = 'Đang tải...';
-        try {
-          await downloadFile(docId, downloadName);
-        } finally {
-          downloadBtn.disabled = false;
-          downloadBtn.innerHTML = oldHtml;
-        }
+        try { await downloadFile(docId, downloadName); }
+        finally { downloadBtn.disabled = false; downloadBtn.innerHTML = oldHtml; }
       };
-      body.innerHTML = `<div style="color:#fff;text-align:center;padding:40px">
-        <div style="font-weight:700;margin-bottom:8px">File nén không hỗ trợ xem trực tiếp.</div>
-        <div style="font-size:.86rem;color:#ddd">Bấm "Tải về" để tải file gốc. Frontend sẽ không tải trước file nén nên mở nhanh hơn.</div>
-      </div>`;
+      renderArchivePreview(body, docId, previewName, canDownload);
     } else {
-      body.innerHTML = `<div style="color:#fff;text-align:center;padding:40px">
-        <div style="font-weight:700;margin-bottom:8px">File nén không hỗ trợ xem trực tiếp.</div>
-        <div style="font-size:.86rem;color:#ddd">Vui lòng gửi yêu cầu quyền xem/tải nếu cần truy cập file.</div>
-      </div>`;
+      body.innerHTML = '<div style="color:#fff;text-align:center;padding:40px"><div style="font-weight:700;margin-bottom:8px">Bạn không có quyền xem hoặc tải file nén này.</div><div style="font-size:.86rem;color:#ddd">Vui lòng gửi yêu cầu quyền tải nếu cần truy cập file.</div></div>';
     }
     return;
   }
-
   try {
     const res = await fetchDocumentView(docId);
     await renderPreviewBlob(await res.blob(), filename, canDownload, downloadBtn, overlay);
@@ -694,6 +686,134 @@ async function previewFile(docId, filename, options = {}) {
         <div style="font-size:0.9rem;color:#faa">${esc(err.message)}</div>
         <div style="font-size:0.8rem;color:#999;margin-top:16px">Tài liệu có thể chưa được lưu trữ hoặc file không tồn tại.</div>
       </div>`;
+  }
+}
+
+
+function renderArchivePreview(body, docId, filename, canDownload) {
+  const extension = String(filename).split('.').pop().toLowerCase();
+  if (!['zip', 'rar'].includes(extension)) {
+    body.innerHTML = '<div style="color:#fff;text-align:center;padding:40px"><div style="font-weight:700;margin-bottom:8px">Chưa hỗ trợ xem nội dung bên trong file ' + esc(extension.toUpperCase()) + '.</div><div style="font-size:.86rem;color:#ddd">Bạn vẫn có thể tải file nén gốc.</div></div>';
+    return;
+  }
+  body.innerHTML = '<section class="archive-preview-panel"><h3 data-archive-title></h3><p>Chọn tên file để xem trước PDF hoặc ảnh; dùng nút tải để lưu riêng. File có mật khẩu chưa được hỗ trợ.</p><div data-archive-entries aria-live="polite">Đang đọc danh sách file…</div></section>';
+  body.querySelector('[data-archive-title]').textContent = 'Nội dung file ' + extension.toUpperCase();
+  const box = body.querySelector('[data-archive-entries]');
+  (async () => {
+    try {
+      const response = await api.get('/documents/' + encodeURIComponent(docId) + '/archive/entries');
+      if (!box.isConnected) return;
+      const entries = response?.data ?? response?.entries ?? [];
+      if (!Array.isArray(entries)) throw new Error('Danh sách file nén không hợp lệ.');
+      if (!entries.length) { box.textContent = 'Gói nén không chứa file.'; return; }
+      box.replaceChildren();
+      for (const entry of entries) {
+        const row = document.createElement('div'); row.className = 'archive-entry-row';
+        const name = document.createElement('button');
+        name.type = 'button'; name.className = 'archive-entry-name'; name.textContent = entry.name;
+        name.title = 'Xem trước ' + entry.name;
+        name.setAttribute('aria-label', 'Xem trước ' + entry.name);
+        name.onclick = () => previewArchiveEntry(docId, entry).catch(error => Toast.error(error.message));
+        const size = document.createElement('span'); size.className = 'archive-entry-size';
+        size.textContent = typeof fmtSize === 'function' ? fmtSize(entry.size) : String(entry.size) + ' bytes';
+        const button = document.createElement('button'); button.type = 'button'; button.className = 'btn btn-brass btn-sm archive-entry-download'; button.textContent = '↓ Tải file này';
+        button.onclick = async () => {
+          button.disabled = true;
+          try {
+            const result = await fetchArchiveEntryResponse(docId, entry);
+            const url = URL.createObjectURL(await result.blob());
+            const anchor = document.createElement('a'); anchor.href = url; anchor.download = String(entry.name).split(/[\\/]/).pop() || 'file'; anchor.rel = 'noopener';
+            document.body.appendChild(anchor); anchor.click(); anchor.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+          } catch (error) { Toast.error(error.message); }
+          finally { button.disabled = false; }
+        };
+        row.append(name, size, button); box.appendChild(row);
+      }
+    } catch (error) { if (box.isConnected) box.textContent = error.message; }
+  })();
+}
+
+async function fetchArchiveEntryResponse(docId, entry) {
+  const token = Auth.getToken();
+  const response = await Auth.fetch(API + '/documents/' + encodeURIComponent(docId) + '/archive/entries/' + encodeURIComponent(entry.entryId) + '/download', {
+    headers: token ? { Authorization: 'Bearer ' + token } : {}, cache: 'no-store',
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.message || 'Không tải được file trong gói nén.');
+  }
+  return response;
+}
+
+async function previewArchiveEntry(docId, entry) {
+  const filename = String(entry.name || '').split(/[\\/]/).pop() || 'file';
+  const extension = getDocumentFileExtension(filename);
+  const mimeTypes = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.gif': 'image/gif',
+    '.webp': 'image/webp',
+  };
+  const mimeType = mimeTypes[extension];
+  const overlayId = 'modal-archive-entry-preview';
+  document.getElementById(overlayId)?.remove();
+  const overlay = document.createElement('div');
+  overlay.id = overlayId;
+  overlay.className = 'modal-overlay open';
+  overlay.style.cssText = 'z-index:1100;padding:0;background:rgba(0,0,0,.82)';
+  overlay.innerHTML = '<div class="archive-entry-preview-dialog" role="dialog" aria-modal="true" aria-label="Xem trước file"><header class="archive-entry-preview-header"><strong data-title></strong><div><button type="button" class="btn btn-ghost btn-sm" data-download>↓ Tải về</button><button type="button" class="btn btn-ghost btn-sm" data-close>Quay lại</button></div></header><div class="archive-entry-preview-content" data-content aria-live="polite">Đang tải file…</div></div>';
+  overlay.querySelector('[data-title]').textContent = entry.name || filename;
+  document.body.appendChild(overlay);
+
+  let blobUrl;
+  const close = () => {
+    if (blobUrl) URL.revokeObjectURL(blobUrl);
+    document.removeEventListener('keydown', onKeydown);
+    overlay.remove();
+  };
+  const onKeydown = event => { if (event.key === 'Escape') close(); };
+  overlay.querySelector('[data-close]').onclick = close;
+  overlay.addEventListener('click', event => { if (event.target === overlay) close(); });
+  document.addEventListener('keydown', onKeydown);
+  overlay.querySelector('[data-download]').onclick = async event => {
+    const button = event.currentTarget;
+    button.disabled = true;
+    try {
+      const response = await fetchArchiveEntryResponse(docId, entry);
+      const url = URL.createObjectURL(await response.blob());
+      const anchor = document.createElement('a');
+      anchor.href = url; anchor.download = filename; anchor.rel = 'noopener';
+      document.body.appendChild(anchor); anchor.click(); anchor.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
+    } catch (error) { Toast.error(error.message); }
+    finally { button.disabled = false; }
+  };
+
+  if (!mimeType) {
+    overlay.querySelector('[data-content]').textContent = 'Chưa hỗ trợ xem trước định dạng này. Bạn vẫn có thể tải file về.';
+    return;
+  }
+  try {
+    const response = await fetchArchiveEntryResponse(docId, entry);
+    if (!overlay.isConnected) return;
+    const blob = new Blob([await response.arrayBuffer()], { type: mimeType });
+    blobUrl = URL.createObjectURL(blob);
+    const content = overlay.querySelector('[data-content]');
+    content.replaceChildren();
+    if (mimeType === 'application/pdf') {
+      const frame = document.createElement('iframe');
+      frame.src = blobUrl; frame.title = 'Xem trước ' + filename;
+      frame.setAttribute('referrerpolicy', 'no-referrer');
+      content.appendChild(frame);
+    } else {
+      const image = document.createElement('img');
+      image.src = blobUrl; image.alt = filename;
+      content.appendChild(image);
+    }
+  } catch (error) {
+    if (overlay.isConnected) overlay.querySelector('[data-content]').textContent = error.message;
   }
 }
 
@@ -2347,27 +2467,131 @@ function previewLocalUpload(file) {
 async function openQueueDocumentDetail(doc) {
   let overlay = document.getElementById('modal-queue-detail');
   if (!overlay) {
-    overlay = document.createElement('div');
-    overlay.id = 'modal-queue-detail';
-    overlay.className = 'modal-overlay';
+    overlay = document.createElement('div'); overlay.id = 'modal-queue-detail'; overlay.className = 'modal-overlay';
     overlay.innerHTML = '<div class="modal" role="dialog" aria-modal="true" aria-label="Chi tiết hồ sơ"><button class="modal-close" aria-label="Đóng">×</button><div data-queue-detail></div></div>';
     overlay.querySelector('.modal-close').onclick = () => overlay.classList.remove('open');
     overlay.addEventListener('click', e => { if (e.target === overlay) overlay.classList.remove('open'); });
     document.body.appendChild(overlay);
   }
-  const body = overlay.querySelector('[data-queue-detail]');
-  const request = Symbol();
-  overlay._detailRequest = request;
-  body.textContent = 'Đang tải chi tiết…';
-  overlay.classList.add('open');
+  const body = overlay.querySelector('[data-queue-detail]'), request = Symbol();
+  overlay._detailRequest = request; body.textContent = 'Đang tải chi tiết...'; overlay.classList.add('open');
   try {
     const detail = await loadDocumentDetail(doc);
     if (overlay._detailRequest !== request) return;
+    const user = Auth.getUser();
+    const canReview = user && (user.role === 'admin' || ((user.role === 'department_head' || Auth.permissions().includes('approve_documents')) &&
+      (user.role === 'department_head' || user.departmentId) &&
+      String(user.departmentId || user.department?.id || '') === String(detail.department?.id || detail.departmentId || '') && canAccessDocumentSecurity(detail)));
+    const isPending = detail.status === 'pending';
+    const dateValue = value => value ? String(value).slice(0, 10) : '';
+    const input = (name, label, value = '', type = 'text') => `<label style="display:grid;gap:5px">${label}<input name="${name}" type="${type}" value="${esc(value ?? '')}" /></label>`;
     body.innerHTML = `<h2>Chi tiết hồ sơ</h2><h3>${esc(detail.title || detail.originalFilename)}</h3>
       <p>Người tải: ${esc(detail.uploader?.fullName || detail.uploader?.email || '—')} · Khoa: ${esc(detail.department?.name || '—')}</p>
-      ${documentMetadataHtml(detail)}<div class="dossier-toolbar"><button class="btn btn-primary" data-preview>Xem file</button><button class="btn btn-ghost" data-close>Đóng</button></div>`;
+      ${canReview && isPending ? `<form data-review-form style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:16px 0">
+        ${input('title','Tiêu đề',detail.title || '')}${input('referenceNo','Số ký hiệu',detail.referenceNo || '')}
+        ${input('documentNumber','Số văn bản',detail.documentNumber || '')}${input('issuingUnit','Đơn vị ban hành',detail.issuingUnit || '')}
+        ${input('organizingBody','Cơ quan/tổ chức',detail.organizingBody || '')}${input('receivedDate','Ngày đến',dateValue(detail.receivedDate),'date')}
+        ${input('authorName','Người soạn thảo',detail.authorName || '')}${input('documentDate','Ngày hình thành',dateValue(detail.documentDate),'date')}
+        <label style="display:grid;gap:5px">Phạm vi hồ sơ<select name="visibility"><option value="public">Công khai</option><option value="department">Nội bộ khoa (không công khai)</option></select></label>
+        <label style="display:grid;gap:5px">Độ mật<select name="securityLevel"><option value="normal">Thường</option><option value="confidential">Mật</option><option value="secret">Tối mật</option></select></label>
+        <label style="display:grid;gap:5px">Loại hồ sơ<select name="documentTypeId" required><option value="">-- Chọn loại hồ sơ --</option></select></label>
+        <label style="display:grid;gap:5px">Giá trị hồ sơ<select name="classificationValue"><option value="unclassified">Chưa xác định</option><option value="permanent">Bảo quản vĩnh viễn</option><option value="timed">Bảo quản có thời hạn</option></select></label>
+        <label style="grid-column:1/-1;display:grid;gap:5px">Mô tả<textarea name="description" rows="3">${esc(detail.description || detail.summary || '')}</textarea></label>
+        <label style="grid-column:1/-1;display:grid;gap:5px">Bổ sung file vào bộ hồ sơ<input name="files" type="file" multiple /></label>
+        <div style="grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap"><button class="btn btn-ghost" type="button" data-save>Lưu thông tin (chưa duyệt)</button><button class="btn btn-primary" type="button" data-approve>Duyệt hồ sơ</button></div>
+        <p data-review-result role="status" style="grid-column:1/-1;margin:0"></p></form>` : ''}
+      <div data-detail-readonly>${documentMetadataHtml(detail)}</div>
+      <div class="dossier-toolbar"><button class="btn btn-primary" data-preview>Xem file</button><button class="btn btn-ghost" data-close>Đóng</button></div>`;
     body.querySelector('[data-preview]').onclick = () => previewFile(detail.id, detail.originalFilename || detail.title, { doc: detail });
     body.querySelector('[data-close]').onclick = () => overlay.classList.remove('open');
+    if (canReview && isPending) {
+      const form = body.querySelector('[data-review-form]'), typeSelect = form.elements.documentTypeId;
+      const typeResult = await api.get('/document-types');
+      const types = Array.isArray(typeResult) ? typeResult : (typeResult?.data || typeResult?.items || []);
+      typeSelect.insertAdjacentHTML('beforeend', types.map(type => `<option value="${esc(type.id)}">${esc(type.code ? `[${type.code}] ` : '')}${esc(type.name || type.title || type.id)}</option>`).join(''));
+      typeSelect.value = detail.documentType?.id || detail.documentTypeId || '';
+      form.elements.securityLevel.value = documentSecurityLevel(detail.securityLevel) || 'normal';
+      form.elements.classificationValue.value = detail.classificationValue || 'unclassified';
+      form.elements.visibility.value = ['public', 'department'].includes(detail.visibility) ? detail.visibility : 'department';
+      const completedUploads = new Set();
+      let hasUnsavedChanges = false;
+      const approveButton = form.querySelector('[data-approve]');
+      const markDirty = () => {
+        hasUnsavedChanges = true;
+        approveButton.disabled = true;
+        form.querySelector('[data-review-result]').textContent = 'Có thay đổi chưa lưu. Hãy lưu thông tin trước khi duyệt.';
+      };
+      form.addEventListener('input', markDirty);
+      form.addEventListener('change', markDirty);
+      const saveMetadata = async () => {
+        const result = form.querySelector('[data-review-result]');
+        const buttons = [...form.querySelectorAll('button')];
+        const fields = [...form.querySelectorAll('input,select,textarea')];
+        buttons.forEach(button => button.disabled = true);
+        fields.forEach(field => field.disabled = true);
+        try {
+          const basic = Object.fromEntries(['title','referenceNo','documentNumber','issuingUnit','organizingBody','receivedDate','securityLevel','authorName','description','visibility'].map(key => [key, form.elements[key].value]));
+          if (!basic.receivedDate) delete basic.receivedDate;
+          await api.patch(`/documents/${encodeURIComponent(detail.id)}`, basic);
+          const metadata = {
+            classificationValue: form.elements.classificationValue.value,
+            documentDate: form.elements.documentDate.value || null,
+          };
+          if (typeSelect.value) metadata.documentTypeId = typeSelect.value;
+          await api.patch(`/documents/${encodeURIComponent(detail.id)}/metadata`, metadata);
+          hasUnsavedChanges = false;
+          result.textContent = 'Đã lưu thông tin. Hồ sơ vẫn đang chờ duyệt; hãy bấm “Duyệt hồ sơ” riêng để hoàn tất.';
+          approveButton.disabled = false;
+          try {
+            const updated = await loadDocumentDetail(detail);
+            body.querySelector('[data-detail-readonly]').innerHTML = documentMetadataHtml(updated);
+          } catch (error) {
+            console.warn('[Review queue] Saved metadata but could not refresh detail:', error);
+            result.textContent = `Đã lưu thông tin; không tải lại được phần xem trước (${error.message || error}). Hồ sơ vẫn đang chờ duyệt.`;
+          }
+        } catch (error) { result.textContent = error.message || 'Không thể lưu hồ sơ.'; }
+        finally {
+          fields.forEach(field => field.disabled = false);
+          if (form.isConnected) {
+            buttons.forEach(button => button.disabled = false);
+            approveButton.disabled = hasUnsavedChanges;
+          }
+        }
+      };
+      form.querySelector('[data-save]').onclick = () => saveMetadata();
+      form.querySelector('[data-approve]').onclick = () => {
+        if (hasUnsavedChanges) {
+          form.querySelector('[data-review-result]').textContent = 'Hãy lưu các thay đổi trước khi duyệt hồ sơ.';
+          form.querySelector('[data-save]').focus();
+          return;
+        }
+        if (!typeSelect.value) { form.querySelector('[data-review-result]').textContent = 'Vui lòng chọn loại hồ sơ trước khi duyệt.'; typeSelect.focus(); return; }
+        const result = form.querySelector('[data-review-result]'), buttons = [...form.querySelectorAll('button')];
+        const fields = [...form.querySelectorAll('input,select,textarea')];
+        buttons.forEach(button => button.disabled = true);
+        fields.forEach(field => field.disabled = true);
+        (async () => {
+          try {
+            for (const file of [...form.elements.files.files]) {
+              if (completedUploads.has(file)) continue;
+              result.textContent = `Đang tải ${file.name}...`;
+              const data = new FormData(); data.append('file', file); data.append('title', file.name.replace(/\.[^/.]+$/, '')); data.append('dossierRootId', detail.id);
+              await api.upload('/documents/upload', data); completedUploads.add(file);
+            }
+            result.textContent = 'Đang duyệt hồ sơ và các file kèm theo...';
+            await api.patch(`/documents/${encodeURIComponent(detail.id)}/approve`, {});
+            result.textContent = 'Đã duyệt hồ sơ và các file kèm theo.';
+            setTimeout(() => { overlay.classList.remove('open'); window.location.reload(); }, 700);
+          } catch (error) { result.textContent = error.message || 'Không thể duyệt hồ sơ.'; }
+          finally {
+            if (form.isConnected) {
+              fields.forEach(field => field.disabled = false);
+              buttons.forEach(button => button.disabled = false);
+            }
+          }
+        })();
+      };
+    }
     if (detail.dossierRootId) mountDocumentDossier(detail, body);
   } catch (error) {
     if (overlay._detailRequest === request) body.textContent = error.message;

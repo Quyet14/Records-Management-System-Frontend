@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Tài liệu của tôi — BV Hữu Nghị</title>
-  <link rel="stylesheet" href="../assets/css/style.css?v=interface-1" />
+  <link rel="stylesheet" href="../assets/css/style.css?v=interface-2" />
   <!-- Dark mode: áp dụng theme trước khi render để tránh flash -->
   <script>
     (function(){
@@ -297,6 +297,16 @@
         <select class="form-control" id="edit-doc-type"></select>
       </div>
 
+      <div class="form-group">
+        <label class="form-label">Phạm vi hồ sơ</label>
+        <select class="form-control" id="edit-doc-visibility">
+          <option value="public">Công khai</option>
+          <option value="department">Không công khai (nội bộ khoa)</option>
+          <option value="private">Riêng tư</option>
+        </select>
+        <small id="edit-doc-visibility-help" style="color:var(--gray-600)">Chỉ Admin hoặc người có quyền duyệt trong khoa được đổi phạm vi. Thay đổi áp dụng cho các file cùng bộ hồ sơ.</small>
+      </div>
+
       <div class="form-group" style="grid-column:1/-1">
         <label class="form-label">Khoa</label>
         <select class="form-control" id="edit-doc-department"></select>
@@ -322,11 +332,11 @@
 
 <div class="toast-container"></div>
 <script src="../assets/js/device-session.js?v=3"></script>
-<script src="../assets/js/app.js?v=interface-1"></script>
+<script src="../assets/js/app.js?v=pending-visibility-1"></script>
 <script src="../assets/js/sidebar.js?v=interface-1"></script>
 <script>
 (async () => {
-  Object.assign(window, { getCurrentUser, loadDepartments, normalizeText, getDocumentBasisDate, getDocumentVisibility, toDateOnly, applyAdvancedFilters, hasClientSearchFilters, buildParams, loadDocs, loadMore, normalizeRes, normalizeId, isOwnDocument, canViewDocumentInList, setSentinel, updateTabCounts, updateStats, renderTable, rowHtml, initTableDelegation, showDetail, renderDocumentDetail, switchDetailTab, loadEditOptions, openEditDocumentModal, loadComments, submitComment, loadVersions, replaceFile, resetFilters, setActiveTab, initInfiniteScroll });
+  Object.assign(window, { getCurrentUser, loadDepartments, normalizeText, getDocumentBasisDate, getDocumentVisibility, toDateOnly, applyAdvancedFilters, hasClientSearchFilters, buildParams, loadDocs, loadMore, normalizeRes, normalizeId, isOwnDocument, canViewDocumentInList, setSentinel, updateTabCounts, updateStats, renderTable, rowHtml, initTableDelegation, showDetail, renderDocumentDetail, switchDetailTab, loadComments, submitComment, loadVersions, replaceFile, resetFilters, setActiveTab, initInfiniteScroll });
 
   await Auth.require();
 
@@ -823,7 +833,9 @@
       </div>
 
       <div style="margin-top:16px;padding:12px 14px;background:rgba(27,42,74,.04);border:1px solid var(--gray-200);border-radius:var(--radius-lg)">
-        <div style="font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--gray-600);margin-bottom:10px">📄 Thông tin hồ sơ</div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:10px">
+          <div style="font-size:.72rem;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--gray-600)">📄 Thông tin hồ sơ</div>
+        </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;font-size:.84rem">
           <div><span style="color:var(--gray-600);font-size:.75rem">Tiêu đề tài liệu:</span><br><span style="font-weight:600">${esc(documentTitle || '—')}</span></div>
           <div><span style="color:var(--gray-600);font-size:.75rem">Số ký hiệu:</span><br><span style="font-weight:600">${esc(referenceNo || '—')}</span></div>
@@ -927,9 +939,6 @@
         <button class="btn btn-ghost btn-sm" id="btn-share-doc" title="Chia sẻ link">
           🔗 Chia sẻ
         </button>
-        ${isOwner ? `<button class="btn btn-ghost btn-sm" id="btn-edit-doc" title="Sửa thông tin">
-          ✏ Sửa
-        </button>` : ''}
         ${isOwner && (d.status === 'stored' || d.status === 'approved')
           ? `<button class="btn btn-brass" id="btn-view-doc" type="button">Xem tài liệu</button>`
           : ''}
@@ -961,7 +970,6 @@
       }
       previewFile(getDocumentId(d), d.originalFilename || d.title, { endpoint: 'download', doc: d });
     });
-    document.getElementById('btn-edit-doc')?.addEventListener('click', () => openEditDocumentModal(d));
     document.getElementById('btn-replace-file')?.addEventListener('click', () => replaceFile(d.id));
     document.querySelectorAll('#modal-detail [data-modal-close]').forEach(btn => {
       btn.onclick = () => {
@@ -993,110 +1001,6 @@
     tV.setAttribute('aria-selected', !isComments);
     if (!isComments) loadVersions(docId);
   }
-
-  async function loadEditOptions() {
-    try {
-      const [typesRes, deptRes] = await Promise.all([
-        api.get('/document-types'),
-        api.get('/departments?limit=10000')
-      ]);
-
-      const types = Array.isArray(typesRes) ? typesRes : (typesRes.data || []);
-      const depts = Array.isArray(deptRes) ? deptRes : (deptRes.data || []);
-
-      const typeSelect = document.getElementById('edit-doc-type');
-      const deptSelect = document.getElementById('edit-doc-department');
-      if (typeSelect) {
-        typeSelect.innerHTML = '<option value="">— Chọn loại hồ sơ —</option>' +
-          types.map(t => `<option value="${esc(t.id)}">${esc(t.code ? `[${t.code}] ` : '')}${esc(t.name)}</option>`).join('');
-      }
-      if (deptSelect) {
-        deptSelect.innerHTML = '<option value="">— Chọn khoa —</option>' +
-          depts.map(d => `<option value="${esc(d.id)}">${esc(d.name)}</option>`).join('');
-      }
-    } catch (err) {
-      console.warn('[Edit doc] Failed to load options:', err);
-    }
-  }
-
-  function openEditDocumentModal(doc) {
-    const titleEl = document.getElementById('edit-doc-title');
-    const referenceNoEl = document.getElementById('edit-doc-reference-no');
-    const documentNumberEl = document.getElementById('edit-doc-document-number');
-    const issuingUnitEl = document.getElementById('edit-doc-issuing-unit');
-    const receivedDateEl = document.getElementById('edit-doc-received-date');
-    const issuedDateEl = document.getElementById('edit-doc-issued-date');
-    const securityLevelEl = document.getElementById('edit-doc-security-level');
-    const authorNameEl = document.getElementById('edit-doc-author-name');
-    const summaryEl = document.getElementById('edit-doc-summary');
-    const descriptionEl = document.getElementById('edit-doc-description');
-    const typeEl = document.getElementById('edit-doc-type');
-    const deptEl = document.getElementById('edit-doc-department');
-
-    if (titleEl) titleEl.value = doc.title || doc.originalFilename || '';
-    if (referenceNoEl) referenceNoEl.value = doc.referenceNo || '';
-    if (documentNumberEl) documentNumberEl.value = doc.documentNumber || '';
-    if (issuingUnitEl) issuingUnitEl.value = doc.issuingUnit || '';
-    if (receivedDateEl) receivedDateEl.value = doc.receivedDate ? String(doc.receivedDate).slice(0, 10) : '';
-    if (issuedDateEl) issuedDateEl.value = doc.issuedDate ? String(doc.issuedDate).slice(0, 10) : '';
-    if (securityLevelEl) configureDocumentSecuritySelect(securityLevelEl, doc.securityLevel);
-    if (authorNameEl) authorNameEl.value = doc.authorName || '';
-    if (summaryEl) summaryEl.value = doc.summary || '';
-    if (descriptionEl) descriptionEl.value = doc.description || '';
-    if (typeEl) typeEl.value = doc.documentType?.id || doc.documentTypeId || '';
-    if (deptEl) {
-      deptEl.value = doc.department?.id || doc.departmentId || '';
-      deptEl.disabled = !Auth.isAdmin();
-    }
-
-    document.getElementById('btn-save-document-edit').dataset.docId = doc.id;
-    Modal.open('modal-edit-document');
-  }
-
-  document.getElementById('btn-save-document-edit')?.addEventListener('click', async function () {
-    const docId = this.dataset.docId;
-    if (!docId) return;
-
-    const payload = {
-      title: document.getElementById('edit-doc-title').value.trim(),
-      summary: document.getElementById('edit-doc-summary').value.trim(),
-      referenceNo: document.getElementById('edit-doc-reference-no').value.trim(),
-      issuingUnit: document.getElementById('edit-doc-issuing-unit').value.trim(),
-      receivedDate: document.getElementById('edit-doc-received-date').value || null,
-      documentNumber: document.getElementById('edit-doc-document-number').value.trim(),
-      securityLevel: document.getElementById('edit-doc-security-level').value || null,
-      authorName: document.getElementById('edit-doc-author-name').value.trim(),
-      description: document.getElementById('edit-doc-description').value.trim(),
-      documentTypeId: document.getElementById('edit-doc-type').value || null,
-      departmentId: document.getElementById('edit-doc-department').value || null,
-      issuedDate: document.getElementById('edit-doc-issued-date').value || null,
-    };
-
-    if (!payload.title) {
-      Toast.warning('Vui lòng nhập tiêu đề tài liệu.');
-      return;
-    }
-
-    const securitySelect = document.getElementById('edit-doc-security-level');
-    if (securitySelect.value === securitySelect.dataset.originalSecurityLevel) delete payload.securityLevel;
-    if (!Auth.isAdmin()) delete payload.departmentId;
-
-    this.classList.add('loading');
-    try {
-      try {
-        await api.patch(`/documents/${docId}`, payload);
-      } catch (err1) {
-        await api.patch(`/documents/${docId}/metadata`, payload);
-      }
-      Toast.success('Đã cập nhật thông tin hồ sơ.');
-      Modal.close('modal-edit-document');
-      loadDocs();
-    } catch (err) {
-      Toast.error(err.message || 'Cập nhật thất bại.');
-    } finally {
-      this.classList.remove('loading');
-    }
-  });
 
   /* ── Comments ───────────────────────────────────────────────── */
   async function loadComments(docId) {

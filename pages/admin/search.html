@@ -168,7 +168,7 @@
 
 <div class="toast-container"></div>
 <script src="../../assets/js/device-session.js?v=3"></script>
-<script src="../../assets/js/app.js?v=interface-1"></script>
+<script src="../../assets/js/app.js?v=pending-visibility-1"></script>
 <script src="../../assets/js/sidebar.js?v=interface-1"></script>
 <script>
 (async () => {
@@ -377,12 +377,12 @@
         <td>
           <div style="display:flex;gap:6px;flex-wrap:wrap">
             <button class="btn btn-ghost btn-sm" data-action="detail" data-idx="${i}">Chi tiết</button>
-            <button class="btn btn-ghost btn-sm" data-action="assign-dept" data-idx="${i}"
-              title="Gán lại khoa">🏛</button>
-            <button class="btn btn-ghost btn-sm" data-action="assign-doctype" data-idx="${i}"
+            ${d.status === 'pending' ? `<button class="btn btn-ghost btn-sm" data-action="assign-dept" data-idx="${i}"
+              title="Gán lại khoa">🏛</button>` : ''}
+            ${d.status === 'pending' ? `<button class="btn btn-ghost btn-sm" data-action="assign-doctype" data-idx="${i}"
               title="Gán loại hồ sơ" style="background:${d.documentType ? 'transparent' : 'rgba(174,174,154,.1)'}">
               ${d.documentType ? '📋' : '📝'}
-            </button>
+            </button>` : ''}
             ${d.status === 'stored' && d.storagePath
               ? `<button class="btn btn-brass btn-sm" data-action="download" data-idx="${i}">↓ Tải</button>`
               : ''}
